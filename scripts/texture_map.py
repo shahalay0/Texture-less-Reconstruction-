@@ -23,12 +23,13 @@ def to_unit_float(img):
     return img.astype(np.float32) / maxval
 
 
-def min_eigen_textureness(gray, win, contrast_eps=None):
+def min_eigen_textureness(gray, win, contrast_eps=None, norm_power=2.0):
     ix = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3) / 8.0
     iy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3) / 8.0
     if contrast_eps is not None:
         mu = cv2.boxFilter(gray, -1, (win, win))
-        ix, iy = ix / (mu + contrast_eps), iy / (mu + contrast_eps)
+        d = (mu + contrast_eps) ** (norm_power / 2.0)
+        ix, iy = ix / d, iy / d
     sxx = cv2.boxFilter(ix * ix, -1, (win, win))
     syy = cv2.boxFilter(iy * iy, -1, (win, win))
     sxy = cv2.boxFilter(ix * iy, -1, (win, win))
@@ -85,6 +86,7 @@ def main():
     ap.add_argument("--downscale", type=int, default=1, help="2 matches 2DGS training at -r 2")
     ap.add_argument("--tau", type=float, default=None, help="low-texture threshold; default = 25th percentile inside mask")
     ap.add_argument("--contrast_eps", type=float, default=None, help="if set, divide gradients by local mean brightness + eps (contrast-normalized, like NCC)")
+    ap.add_argument("--norm_power", type=float, default=2.0, help="with --contrast_eps: 2 = divide by brightness^2 (contrast), 1 = divide by brightness (noise-normalized)")
     ap.add_argument("--vis_every", type=int, default=5, help="save a visualization for every Nth image")
     args = ap.parse_args()
 
@@ -103,7 +105,7 @@ def main():
     for i, path in enumerate(images):
         rgb, mask = load(path, masks[i] if masks else None, args.downscale)
         gray = cv2.cvtColor(rgb, cv2.COLOR_BGR2GRAY)
-        score = min_eigen_textureness(gray, args.win, args.contrast_eps)
+        score = min_eigen_textureness(gray, args.win, args.contrast_eps, args.norm_power)
         name = os.path.splitext(os.path.basename(path))[0]
         np.save(os.path.join(args.out, "scores", f"{name}.npy"), score.astype(np.float32))
         everything.append(score[::4, ::4].ravel())
@@ -123,7 +125,7 @@ def main():
 
     summary = {
         "num_images": len(images), "resolution_wh": [data[0][1].shape[1], data[0][1].shape[0]],
-        "window": args.win, "contrast_eps": args.contrast_eps, "downscale": args.downscale, "tau": tau, "tau_source": tau_source,
+        "window": args.win, "contrast_eps": args.contrast_eps, "norm_power": args.norm_power, "downscale": args.downscale, "tau": tau, "tau_source": tau_source,
         "percentiles_all_pixels": pct(everything),
         "percentiles_inside_mask": pct(inside) if inside is not None else None,
         "low_texture_fraction_inside_mask": float((inside < tau).mean()) if inside is not None else None,
