@@ -1,0 +1,97 @@
+diff --git a/arguments/__init__.py b/arguments/__init__.py
+index 2977a88..847dca9 100644
+--- a/arguments/__init__.py
++++ b/arguments/__init__.py
+@@ -85,6 +85,13 @@ class OptimizationParams(ParamGroup):
+         self.lambda_dssim = 0.2
+         self.lambda_dist = 0.0
+         self.lambda_normal = 0.05
++        self.lambda_prior = 0.0
++        self.prior_dir = ""
++        self.prior_gate = "texture"
++        self.texture_dir = ""
++        self.gate_tau = 1.2163521751062945e-04
++        self.prior_flip = "+x+y+z"
++        self.prior_start = 0
+         self.opacity_cull = 0.05
+ 
+         self.densification_interval = 100
+diff --git a/train.py b/train.py
+index 26631b8..d840138 100644
+--- a/train.py
++++ b/train.py
+@@ -28,12 +28,47 @@ try:
+ except ImportError:
+     TENSORBOARD_FOUND = False
+ 
++
++def parse_flip(spec):
++    import re as _re
++    toks = _re.findall(r"([+-])([xyz])", spec)
++    assert len(toks) == 3 and sorted(t[1] for t in toks) == ["x", "y", "z"], f"bad --prior_flip {spec}"
++    return [("xyz".index(a), -1.0 if s == "-" else 1.0) for s, a in toks]
++
++def load_priors(cams, opt):
++    import numpy as np
++    import torch.nn.functional as F
++    flip = parse_flip(opt.prior_flip)
++    priors = {}
++    for cam in cams:
++        H, W = cam.image_height, cam.image_width
++        raw = torch.from_numpy(np.load(os.path.join(opt.prior_dir, cam.image_name + ".npy")).astype(np.float32))
++        n = torch.stack([sign * raw[axis] for axis, sign in flip])
++        if n.shape[1:] != (H, W):
++            n = F.interpolate(n[None], size=(H, W), mode="bilinear", align_corners=False)[0]
++        n = n / n.norm(dim=0, keepdim=True).clamp(min=1e-6)
++        mask = cam.gt_alpha_mask.detach().float().cpu().reshape(1, H, W) if getattr(cam, "gt_alpha_mask", None) is not None else torch.ones(1, H, W)
++        mask = (mask > 0.5).float()
++        if opt.prior_gate == "uniform":
++            g = torch.ones(1, H, W)
++        elif opt.prior_gate == "texture":
++            score = torch.from_numpy(np.load(os.path.join(opt.texture_dir, cam.image_name + ".npy")).astype(np.float32))[None]
++            if score.shape[1:] != (H, W):
++                score = F.interpolate(score[None], size=(H, W), mode="bilinear", align_corners=False)[0]
++            g = torch.exp(-score / opt.gate_tau)
++        else:
++            raise ValueError(f"unknown --prior_gate {opt.prior_gate}")
++        priors[cam.image_name] = (n.half(), (g * mask).half(), mask.sum().clamp(min=1.0).item())
++    print(f"[prior] loaded {len(priors)} normal priors | gate={opt.prior_gate} | flip={opt.prior_flip} | lambda={opt.lambda_prior}")
++    return priors
++
+ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoint_iterations, checkpoint):
+     first_iter = 0
+     tb_writer = prepare_output_and_logger(dataset)
+     gaussians = GaussianModel(dataset.sh_degree)
+     scene = Scene(dataset, gaussians)
+     gaussians.training_setup(opt)
++    priors = load_priors(scene.getTrainCameras(), opt) if opt.lambda_prior > 0 else None
+     if checkpoint:
+         (model_params, first_iter) = torch.load(checkpoint)
+         gaussians.restore(model_params, opt)
+@@ -84,8 +119,17 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
+         normal_loss = lambda_normal * (normal_error).mean()
+         dist_loss = lambda_dist * (rend_dist).mean()
+ 
++        # texture-gated normal prior (our method)
++        prior_loss = torch.zeros((), device="cuda")
++        if priors is not None and iteration > opt.prior_start:
++            n_prior, gate, n_pix = priors[viewpoint_cam.image_name]
++            n_prior, gate = n_prior.cuda().float(), gate.cuda().float()
++            n_view = (rend_normal.permute(1, 2, 0) @ viewpoint_cam.world_view_transform[:3, :3]).permute(2, 0, 1)
++            prior_error = 1 - (n_view * n_prior).sum(dim=0, keepdim=True)
++            prior_loss = opt.lambda_prior * (gate * prior_error).sum() / n_pix
++
+         # loss
+-        total_loss = loss + dist_loss + normal_loss
++        total_loss = loss + dist_loss + normal_loss + prior_loss
+         
+         total_loss.backward()
+ 
+@@ -101,6 +145,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
+             if iteration % 10 == 0:
+                 loss_dict = {
+                     "Loss": f"{ema_loss_for_log:.{5}f}",
++                    "prior": f"{prior_loss.item():.{5}f}",
+                     "distort": f"{ema_dist_for_log:.{5}f}",
+                     "normal": f"{ema_normal_for_log:.{5}f}",
+                     "Points": f"{len(gaussians.get_xyz)}"
