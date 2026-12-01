@@ -1,0 +1,10 @@
+data/
+results/
+third_party/
+renders/
+priors/
+*.ply
+*.pth
+*.zip
+*.tar.gz
+__pycache__/
