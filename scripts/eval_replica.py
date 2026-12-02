@@ -58,11 +58,11 @@ def sample(path):
     m = o3d.io.read_triangle_mesh(path)
     return np.asarray(m.sample_points_uniformly(a.n_points).points) if len(m.triangles) else np.zeros((0, 3))
 
-gt = sample(a.gt); gt = gt[gt_visible(gt)]
+gt_all = sample(a.gt); gt = gt_all[gt_visible(gt_all)]
 rec = sample(a.rec); rec = rec[in_frustum(rec)]
 if len(rec) == 0:
     raise SystemExit("reconstruction is empty inside the camera views")
-d_acc = cKDTree(gt).query(rec, workers=-1)[0]
+d_acc = cKDTree(gt_all).query(rec, workers=-1)[0]
 d_comp = cKDTree(rec).query(gt, workers=-1)[0]
 acc, comp = 100 * d_acc.mean(), 100 * d_comp.mean()
 res = {"tag": a.tag, "level": a.level, "accuracy_cm": acc, "completeness_cm": comp, "chamfer_cm": (acc + comp) / 2}
