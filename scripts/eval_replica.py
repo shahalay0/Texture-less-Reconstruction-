@@ -6,6 +6,7 @@ Reports accuracy / completeness / Chamfer (cm) and F-score at given thresholds."
 import argparse, json, os, glob
 import numpy as np, open3d as o3d, cv2
 from scipy.spatial import cKDTree
+o3d.utility.random.seed(0)
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--rec", required=True)
@@ -55,7 +56,7 @@ def in_frustum(P):
 
 def sample(path):
     m = o3d.io.read_triangle_mesh(path)
-    return np.asarray(m.sample_points_uniformly(a.n_points, seed=0).points) if len(m.triangles) else np.zeros((0, 3))
+    return np.asarray(m.sample_points_uniformly(a.n_points).points) if len(m.triangles) else np.zeros((0, 3))
 
 gt = sample(a.gt); gt = gt[gt_visible(gt)]
 rec = sample(a.rec); rec = rec[in_frustum(rec)]
