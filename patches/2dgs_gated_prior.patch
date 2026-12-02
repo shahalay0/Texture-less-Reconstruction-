@@ -16,6 +16,19 @@ index 2977a88..847dca9 100644
          self.opacity_cull = 0.05
  
          self.densification_interval = 100
+diff --git a/scene/dataset_readers.py b/scene/dataset_readers.py
+index 2a6f904..01376ed 100644
+--- a/scene/dataset_readers.py
++++ b/scene/dataset_readers.py
+@@ -207,7 +207,7 @@ def readCamerasFromTransforms(path, transformsfile, white_background, extension=
+ 
+             norm_data = im_data / 255.0
+             arr = norm_data[:,:,:3] * norm_data[:, :, 3:4] + bg * (1 - norm_data[:, :, 3:4])
+-            image = Image.fromarray(np.array(arr*255.0, dtype=np.byte), "RGB")
++            image = Image.fromarray(np.array(arr*255.0, dtype=np.uint8), "RGB")
+ 
+             fovy = focal2fov(fov2focal(fovx, image.size[0]), image.size[1])
+             FovY = fovy 
 diff --git a/train.py b/train.py
 index 26631b8..d840138 100644
 --- a/train.py
